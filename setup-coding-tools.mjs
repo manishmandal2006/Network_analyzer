@@ -1,47 +1,20 @@
-// Run from project root with Node 18+, npx and uv. Preview by default.
-// node setup-coding-tools.mjs --apply
-// Restart Claude Code after setup. Set CONTEXT7_API_KEY in the local shell.
-// Authenticate 21st via OAuth. Only send public library queries and generic UI prompts.
-// Review generated changes before committing. Never commit secrets or graph output.
-import fs from 'node:fs'
-import { spawnSync } from 'node:child_process'
+// Run from a trusted project root. Preview by default. --apply installs local tools.
+// Optional --mcp registers user-wide services. Set CONTEXT7_API_KEY outside git.
+// Run codex mcp login 21st for OAuth. Send only public queries to remote services.
+import {execFileSync} from 'node:child_process'
 const apply = process.argv.includes('--apply')
-const file = '.mcp.json'
-if (fs.lstatSync(file,{throwIfNoEntry:false})?.isSymbolicLink()) throw Error('Refusing symlink')
-const old = fs.existsSync(file) ? fs.readFileSync(file,'utf8') : null
-const config = old === null ? {} : JSON.parse(old)
-const object = x => x && typeof x === 'object' && !Array.isArray(x)
-if (!object(config)) throw Error('Invalid config')
-if (!('mcpServers' in config)) config.mcpServers={}
-if (!object(config.mcpServers)) throw Error('Invalid mcpServers')
-let changed=false
-for (const [name,entry] of Object.entries({
-  context7:{type:'http',url:'https://mcp.context7.com/mcp',headers:{Authorization:'Bearer ${CONTEXT7_API_KEY}'}},
-  '21st':{type:'http',url:'https://21st.dev/api/mcp'}
-})) {
-  if (name in config.mcpServers || Object.values(config.mcpServers).some(v=>v?.url===entry.url)) {
-    console.log('Keeping existing server for', name)
-    continue
-  }
-  console.log('New server',name)
-  config.mcpServers[name]=entry
-  changed=true
-}
-for(const cmd of ['npx skills add addyosmani/agent-skills -a claude-code','uvx --from graphifyy graphify install --project']){
+function run(cmd) {
   console.log(cmd)
-  if(apply){
-    const result=spawnSync(cmd,{shell:true,stdio:'inherit'})
-    if(result.status!==0) throw Error('Setup failed: '+cmd)
+  if (apply) execFileSync(cmd.split(' ')[0],cmd.split(' ').slice(1),{stdio:'inherit',shell:process.platform==='win32'})
+}
+if(process.argv.includes('--mcp')||process.argv.includes('--mcp-only')){
+  const servers=JSON.parse(execFileSync('codex',['mcp','list','--json'],{encoding:'utf8'}))
+  for(const [name,url,extra] of [['context7','https://mcp.context7.com/mcp',' --bearer-token-env-var CONTEXT7_API_KEY'],['21st','https://21st.dev/api/mcp','']]){
+    if(!servers.some(s=>s.name===name||s.transport?.url===url)) run('codex mcp add '+name+' --url '+url+extra)
   }
 }
-if(apply && changed){
-  const now=fs.existsSync(file)?fs.readFileSync(file,'utf8'):null
-  if(old!==now) throw Error('Config changed during setup. Review and rerun.')
-  const data=JSON.stringify(config,null,2)+'\n'
-  if(old===null) fs.writeFileSync(file,data,{flag:'wx',mode:0o600})
-  else {
-    fs.writeFileSync(file+'.new',data,{flag:'wx',mode:0o600})
-    fs.renameSync(file+'.new',file)
-  }
+if(!process.argv.includes('--mcp-only')){
+  run('uvx --from graphifyy==0.9.134 graphify extract . --code-only --max-workers 2')
+  run('npx --yes skills@1.12.2 add addyosmani/agent-skills -a codex')
 }
-console.log(apply?'Review git diff and check claude mcp list':'Preview only. Pass --apply to install.')
+console.log(apply?'Review changes. Keep graphify-out private.':'Preview only. Add --apply to run.')
